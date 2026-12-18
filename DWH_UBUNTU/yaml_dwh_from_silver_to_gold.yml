@@ -1,1 +1,1593 @@
+tables:
+  # ----- Historical Data - Table ----------------------------------------------------------------------
+  - name: "Gold: Historical Data - Table"
+    target_table: "gold.history_table"
+    select_query: |
+      WITH allcities AS (
+         SELECT DISTINCT city FROM bronze.reference_locations WHERE city IS NOT NULL
+        ), allpricetypes AS (
+         SELECT DISTINCT pricetypename FROM silver.act_items WHERE pricetypename IS NOT NULL
+        ), allcombinations AS (
+         SELECT c.city, pt.pricetypename
+         FROM allcities c CROSS JOIN allpricetypes pt
+        ), actualdata AS (
+         SELECT i.tr_date, l.city, i.pricetypename,
+            count(DISTINCT i.uniq) AS qty_receipts,
+            count(i.code) AS qty_items,
+            sum(i.sumn) AS total_in_national_curr
+           FROM silver.act_items i
+           LEFT JOIN bronze.reference_locations l ON l.store_code = "left"(i.cashcode::text, 3)::integer
+          WHERE i.opcode = 50
+          GROUP BY l.city, i.pricetypename, i.tr_date
+        )
+      SELECT ad.tr_date, ac.city, ac.pricetypename,
+        COALESCE(ad.qty_receipts, 0::bigint),
+        COALESCE(ad.qty_items, 0::bigint),
+        COALESCE(ad.total_in_national_curr, 0::numeric)
+      FROM allcombinations ac
+      LEFT JOIN actualdata ad ON ad.city = ac.city AND ad.pricetypename = ac.pricetypename
 
+  # ----- Historical Data - Dash ----------------------------------------------------------------------
+  - name: "Gold: Historical Data - Dash"
+    target_table: "gold.history_dash"
+    select_query: |
+       WITH allcities AS (
+         SELECT DISTINCT reference_locations.city
+           FROM bronze.reference_locations
+          WHERE reference_locations.city IS NOT NULL
+        ), allpricetypes AS (
+         SELECT DISTINCT act_items.pricetypename
+           FROM silver.act_items
+          WHERE act_items.pricetypename IS NOT NULL
+        ), allcombinations AS (
+         SELECT c.city,
+            pt.pricetypename
+           FROM allcities c
+             CROSS JOIN allpricetypes pt
+        ), actualdata AS (
+         SELECT l.city,
+            i.pricetypename,
+            count(DISTINCT i.uniq) AS qty_receipts,
+            sum(i.sumn) AS total_in_national_curr
+           FROM silver.act_items i
+             LEFT JOIN bronze.reference_locations l ON l.store_code = "left"(i.cashcode::text, 3)::integer
+          WHERE i.opcode = 50
+          GROUP BY l.city, i.pricetypename
+        )
+       SELECT
+        ac.city,
+        ac.pricetypename,
+        COALESCE(ad.qty_receipts, 0::bigint) AS qty_receipts,
+        COALESCE(ad.total_in_national_curr, 0::numeric) AS total_in_national_curr
+       FROM allcombinations ac
+       LEFT JOIN actualdata ad ON ad.city = ac.city AND ad.pricetypename = ac.pricetypename
+
+  # ----- Dash - Yandex ------------------------------------------------------------------------
+  - name: "Gold: Dash - Yandex"
+    target_table: "gold.dash_yandex"
+    select_query: |
+      WITH yandex_main AS
+        (
+        SELECT
+            EXTRACT(year FROM m.tr_date) AS year, 'Q'::text || EXTRACT(quarter FROM m.tr_date) AS quarter,
+            to_char(m.tr_date::timestamp with time zone, 'FMMonth'::text) AS month, EXTRACT(week FROM m.tr_date) AS week,
+            EXTRACT(day FROM m.tr_date) AS day, m.uniq,m.checknum,m.cashcode,m.shift,m.fshift,m.fserial,m.tr_date,m.tr_time,
+            m.opcode,m.op_type,m.valcode,m.vc_type,m.valtype,m.vt_type,m.nrate,m.vsum,m.sumb,m.sumn,m.sume,m.chr,
+            m.tr_position,m.sname,m.server,m.dwh_create_date,COALESCE(y.payment_type, 'ЯНДЕКС СБП'::text) AS value
+        FROM silver.acm_payments m
+        LEFT JOIN silver.acdopdata_yandex y ON y.uniq = m.uniq
+        WHERE m.chr = 'YP'
+        ),final AS (
+         SELECT l.location_name, m.year, m.quarter, m.month, m.week, m.day,
+                COALESCE(sum(CASE WHEN m.opcode = 70 AND m.value = 'ЯНДЕКС СБП'::text THEN m.sumn ELSE NULL::numeric END), 0::numeric) AS sales_yandex_fsp,
+                COALESCE(sum(CASE WHEN m.opcode = 74 AND m.value = 'ЯНДЕКС СБП'::text  THEN m.sumn ELSE NULL::numeric END), 0::numeric) AS refunds_yandex_fsp,
+                COALESCE(sum(CASE WHEN m.opcode = 70 AND m.value = 'ЯНДЕКС СБП'::text THEN 1 ELSE NULL::integer END), 0::bigint) AS qty_sales_yandex_fsp,
+                COALESCE(sum(CASE WHEN m.opcode = 74 AND m.value = 'ЯНДЕКС СБП'::text THEN 1 ELSE NULL::integer END), 0::bigint) AS qty_refunds_yandex_fsp,
+                COALESCE(sum(CASE WHEN m.opcode = 70 AND m.value = 'ЯНДЕКС СПЛИТ'::text THEN m.sumn ELSE NULL::numeric END), 0::numeric) AS sales_yandex_split,
+                COALESCE(sum(CASE WHEN m.opcode = 70 AND m.value = 'ЯНДЕКС СПЛИТ'::text THEN 1 ELSE NULL::integer END), 0::bigint) AS qty_sales_yandex_split,
+                COALESCE(sum(CASE WHEN m.opcode = 74 AND m.value = 'ЯНДЕКС СПЛИТ'::text THEN m.sumn ELSE NULL::numeric END), 0::numeric) AS refunds_yandex_split,
+                COALESCE(sum(CASE WHEN m.opcode = 74 AND m.value = 'ЯНДЕКС СПЛИТ'::text THEN 1 ELSE NULL::integer END), 0::bigint) AS qty_refunds_yandex_split,
+                COALESCE(sum(CASE WHEN m.opcode = 70 AND m.value = 'ЯНДЕКС CPQR'::text THEN m.sumn ELSE NULL::numeric END), 0::numeric) AS sales_yandex_cpqr,
+                COALESCE(sum(CASE WHEN m.opcode = 70 AND m.value = 'ЯНДЕКС CPQR'::text THEN 1 ELSE NULL::integer END), 0::bigint) AS qty_sales_yandex_cpqr,
+                COALESCE(sum(CASE WHEN m.opcode = 74 AND m.value = 'ЯНДЕКС CPQR'::text THEN m.sumn ELSE NULL::numeric END), 0::numeric) AS refunds_yandex_cpqr,
+                COALESCE(sum(CASE WHEN m.opcode = 74 AND m.value = 'ЯНДЕКС CPQR'::text THEN 1 ELSE NULL::integer END), 0::bigint) AS qty_refunds_yandex_cpqr,
+                COALESCE(sum(CASE WHEN m.opcode = 70 AND m.value = 'ЯНДЕКС СБП'::text THEN m.sumn
+                        WHEN m.opcode = 74 AND m.value = 'ЯНДЕКС СБП'::text THEN - m.sumn ELSE 0::numeric END), 0::numeric) AS revenue_yandex_fsp,
+                COALESCE(sum(CASE WHEN m.opcode = 70 AND m.value = 'ЯНДЕКС СБП'::text THEN 1
+                        WHEN m.opcode = 74 AND m.value = 'ЯНДЕКС СБП'::text THEN '-1'::integer ELSE 0 END), 0::bigint) AS qty_revenue_yandex_fsp,
+                COALESCE(sum(CASE WHEN m.opcode = 70 AND m.value = 'ЯНДЕКС СПЛИТ'::text THEN m.sumn END), 0::numeric) AS revenue_yandex_split,
+                COALESCE(sum(CASE WHEN m.opcode = 70 AND m.value = 'ЯНДЕКС СПЛИТ'::text THEN 1
+                        WHEN m.opcode = 74 AND m.value = 'ЯНДЕКС СПЛИТ'::text THEN '-1'::integer ELSE 0 END), 0::bigint) AS qty_revenue_yandex_split,
+                COALESCE(sum(CASE WHEN m.opcode = 70 AND m.value = 'ЯНДЕКС CPQR'::text THEN m.sumn
+                  WHEN m.opcode = 74 AND m.value = 'ЯНДЕКС CPQR'::text THEN - m.sumn ELSE 0::numeric END), 0::numeric) AS revenue_yandex_cpqr,
+                COALESCE(sum(CASE WHEN m.opcode = 70 AND m.value = 'ЯНДЕКС CPQR'::text THEN 1
+                  WHEN m.opcode = 74 AND m.value = 'ЯНДЕКС CPQR'::text THEN '-1'::integer ELSE 0 END), 0::bigint) AS qty_revenue_yandex_cpqr,
+                COALESCE(sum(CASE WHEN m.value = 'ЯНДЕКС СПЛИТ'::text AND m.opcode = 70 THEN m.sumn * 0.043 ELSE NULL::numeric END)::numeric(10,2), 0::numeric) AS yandex_split_commission,
+                COALESCE(sum(CASE WHEN m.value = 'ЯНДЕКС СБП'::text AND m.opcode = 70 THEN m.sumn * 0.004 ELSE NULL::numeric END)::numeric(10,2), 0::numeric) AS yandex_fsp_commission,
+                COALESCE(sum(CASE WHEN m.value = 'ЯНДЕКС CPQR'::text AND m.opcode = 70 THEN m.sumn * 1.8 ELSE NULL::numeric END)::numeric(10,2), 0::numeric) AS yandex_cpqr_commission
+        FROM yandex_main m
+        LEFT JOIN bronze.reference_locations l ON l.store_code = "left"(m.cashcode::text, 3)::integer
+        GROUP BY l.location_name, m.year, m.quarter, m.month, m.week, m.day
+        )
+        SELECT
+          location_name,year,quarter,month,week,day,sales_yandex_fsp,refunds_yandex_fsp,qty_sales_yandex_fsp,qty_refunds_yandex_fsp,sales_yandex_split,
+          refunds_yandex_split,qty_sales_yandex_split,qty_refunds_yandex_split,sales_yandex_cpqr,qty_sales_yandex_cpqr,refunds_yandex_cpqr,
+          qty_refunds_yandex_cpqr,revenue_yandex_fsp,qty_revenue_yandex_fsp,revenue_yandex_split,qty_revenue_yandex_split,
+          revenue_yandex_cpqr,qty_revenue_yandex_cpqr,
+          CASE WHEN revenue_yandex_fsp > 0::numeric THEN COALESCE((revenue_yandex_fsp / NULLIF(qty_revenue_yandex_fsp, 0)::numeric)::numeric(10,2), 0::numeric) ELSE 0::numeric END AS average_sum_yandex_fsp,
+          CASE WHEN revenue_yandex_split > 0::numeric THEN COALESCE((revenue_yandex_split / NULLIF(qty_revenue_yandex_split, 0)::numeric)::numeric(10,2), 0::numeric) ELSE 0::numeric END AS average_sum_yandex_split,
+          CASE WHEN revenue_yandex_cpqr > 0::numeric THEN COALESCE((revenue_yandex_cpqr / NULLIF(qty_revenue_yandex_cpqr, 0)::numeric)::numeric(10,2), 0::numeric) ELSE 0::numeric END AS average_sum_yandex_cpqr,
+          yandex_split_commission,
+          yandex_fsp_commission,
+          yandex_cpqr_commission
+        FROM final
+# ----- Report - Yandex ----------------------------------------------------------------------
+  - name: "Gold: Report - Yandex"
+    target_table: "gold.report_yandex"
+    select_query: |
+      SELECT DISTINCT p.tr_date,
+        CASE
+            WHEN p.opcode = 70 THEN 'Продажа'::text
+            ELSE 'Возврат'::text
+        END AS tr_type,
+        COALESCE(y.payment_type, 'ЯНДЕКС СБП'::text) AS payment_type,
+        l.company,
+        l.duty,
+        l.location_name,
+        l.store_name,
+        p.checknum,
+        p.cashcode,
+        p.shift,
+        p.sumn,
+        p.sname
+      FROM silver.acm_payments p
+      LEFT JOIN silver.acdopdata_yandex y ON y.uniq = p.uniq
+      LEFT JOIN bronze.reference_locations l ON l.store_code = "left"(p.cashcode::text, 3)::integer
+      WHERE p.chr = 'YP'::text
+  # ----- Report - UIN ----------------------------------------------------------------------
+  - name: "Gold: Report - UIN"
+    target_table: "gold.report_uin"
+    select_query: |
+      WITH fnserial_cte AS (
+         SELECT DISTINCT acc_receipts.cashcode,
+            max(acc_receipts.ectserial) AS ectserial
+           FROM silver.acc_receipts
+          WHERE acc_receipts.ectserial <> ''::text
+          GROUP BY acc_receipts.cashcode
+        )
+      SELECT act.op_type,
+        act.code,
+        act.name,
+        uin.data_value,
+        act.shift,
+        act.checknum,
+        l.company,
+        l.duty,
+        l.location_name,
+        l.store_name,
+        act.cashcode,
+        act.fserial,
+        cte.ectserial,
+        act.tr_date,
+        act.tr_time,
+        act.price,
+        act.sumb
+      FROM silver.act_items act
+      JOIN silver.acdopdata_uin uin ON uin.uniq = act.uniq AND uin.position_tr = act.tr_position
+      LEFT JOIN bronze.reference_locations l ON l.store_code = "left"(act.cashcode::text, 3)::integer
+      JOIN fnserial_cte cte ON cte.cashcode = act.cashcode
+
+  # ----- Report - SIP ----------------------------------------------------------------------
+  - name: "Gold: Report - SIP"
+    target_table: "gold.report_sip"
+    select_query: |
+      WITH maindata AS (
+         SELECT s.tr_date,
+            l.company,
+            l.location_name,
+            l.store_name,
+            max(m_1.name) AS assistant,
+                CASE
+                    WHEN i.opcode = '50'::smallint THEN i.sumn
+                    ELSE - i.sumn
+                END AS sales,
+            c.coefficient,
+            c.percent
+           FROM silver.acdopdata_sip s
+             LEFT JOIN bronze.reference_locations l ON l.store_code = "left"(s.cashcode::text, 3)::integer
+             LEFT JOIN bronze.mol_users m_1 ON m_1.login = s.data_value AND m_1.flag_shop =
+                CASE
+                    WHEN s.server = 'DC1-SRV-KC01'::text THEN 'RUDF'::text
+                    WHEN s.server = 'DC1-SRV-KC03'::text THEN 'KZDF'::text
+                    ELSE 'RUDP'::text
+                END
+             LEFT JOIN silver.act_items i ON i.tr_position = s.position_tr AND i.uniq = s.uniq
+             LEFT JOIN bronze.reference_sip_coefficient c ON c.store_name = l.store_name
+          GROUP BY s.tr_date, l.company, l.location_name, l.store_name, i.opcode, i.sumn, c.coefficient, c.percent
+        )
+      SELECT tr_date,
+        company,
+        location_name,
+        store_name AS store,
+        assistant,
+        sum(sales) AS sales,
+        sum(sales) * percent AS sip,
+        coefficient
+      FROM maindata m
+      GROUP BY tr_date, company, location_name, store_name, assistant, coefficient, percent
+
+  # ----- Dash - SIP ----------------------------------------------------------------------
+  - name: "Gold: Dash - SIP"
+    target_table: "gold.dash_sip"
+    select_query: |
+      SELECT concat(to_char(tr_date::timestamp with time zone, 'Month'::text), ' ', EXTRACT(year FROM tr_date)) AS period,
+        company,
+        avg(sip)::numeric(10,2) AS avg_sip
+      FROM gold.report_sip
+      GROUP BY (concat(to_char(tr_date::timestamp with time zone, 'Month'::text), ' ', EXTRACT(year FROM tr_date))), company
+
+  # ----- Report - Promotions ----------------------------------------------------------------------
+  - name: "Gold: Report - Promotions"
+    target_table: "gold.report_promotions"
+    select_query: |
+      WITH promodata AS (
+         SELECT acdopdata_promo_number.uniq,
+            acdopdata_promo_number.position_tr,
+            max(
+                CASE
+                    WHEN acdopdata_promo_number.data_type = 'PROMODISC'::text THEN acdopdata_promo_number.data_value
+                    ELSE NULL::text
+                END) AS promodiscnumber
+           FROM silver.acdopdata_promo_number
+          GROUP BY acdopdata_promo_number.uniq, acdopdata_promo_number.position_tr
+        ), avoltaagg AS (
+         SELECT acdopdata_avolta_club.uniq,
+            acdopdata_avolta_club.cashcode,
+            acdopdata_avolta_club.checknum,
+            max(
+                CASE
+                    WHEN acdopdata_avolta_club.data_type = 'NDISC'::text THEN acdopdata_avolta_club.data_value
+                    ELSE NULL::text
+                END) AS avolta_level,
+            max(
+                CASE
+                    WHEN acdopdata_avolta_club.data_type = 'LCUSID'::text THEN acdopdata_avolta_club.data_value
+                    ELSE NULL::text
+                END) AS avolta_id
+           FROM silver.acdopdata_avolta_club
+          GROUP BY acdopdata_avolta_club.uniq, acdopdata_avolta_club.cashcode, acdopdata_avolta_club.checknum
+        ), couponagg AS (
+         SELECT acdopdata_coupons.uniq,
+            acdopdata_coupons.cashcode,
+            acdopdata_coupons.checknum,
+            max(
+                CASE
+                    WHEN acdopdata_coupons.coupon_code = '741123369986'::text THEN 'Сотрудники и Экипаж 20%'::text
+                    WHEN acdopdata_coupons.coupon_code = '741123369987'::text THEN 'Руководители подразделений 25%'::text
+                    WHEN acdopdata_coupons.coupon_code = '741123369988'::text THEN 'Руководители структур 30%'::text
+                    WHEN acdopdata_coupons.coupon_code = '741123369989'::text THEN 'Акционеры и партнёры 50%'::text
+                    WHEN acdopdata_coupons.coupon_code = '0242'::text THEN 'VIP 15% VKO DP'::text
+                    WHEN acdopdata_coupons.coupon_code = '10999'::text THEN 'VIP АэроРегион 15%'::text
+                    WHEN acdopdata_coupons.coupon_code = '741123369990'::text THEN 'Предзаказ 10%'::text
+                    WHEN acdopdata_coupons.coupon_code = '0241'::text THEN 'Регстаэр ВИП 15% VKO Pilot Shop'::text
+                    WHEN acdopdata_coupons.coupon_code = '6051'::text THEN 'Регстаэр ВИП 20%'::text
+                    WHEN acdopdata_coupons.coupon_code = '0217'::text THEN 'Регстаэр ВИП 25% VKO Pilot Shop'::text
+                    WHEN acdopdata_coupons.coupon_code = '6054'::text THEN 'Регстаэр ВИП 30%'::text
+                    WHEN acdopdata_coupons.coupon_code = ANY (ARRAY['150200'::text, '150300'::text, '150333'::text, '150400'::text, '150222'::text]) THEN 'Регстаэр ВИП 50% VKO T3'::text
+                    ELSE NULL::text
+                END) AS discount_cards,
+            max(
+                CASE
+                    WHEN acdopdata_coupons.coupon_code ~~ '999%'::text THEN acdopdata_coupons.coupon_code
+                    ELSE NULL::text
+                END) AS vip_voucher,
+            max(
+                CASE
+                    WHEN acdopdata_coupons.coupon_code ~~ 'FANDS%'::text THEN 'FUN AND SUN'::text
+                    ELSE NULL::text
+                END) AS partner_voucher
+           FROM silver.acdopdata_coupons
+          GROUP BY acdopdata_coupons.uniq, acdopdata_coupons.cashcode, acdopdata_coupons.checknum
+        ), basedata AS (
+         SELECT act.uniq,
+            act.cashcode,
+            act.sname,
+            act.checknum,
+            act.shift,
+            act.tr_date,
+            act.tr_time,
+            act.name,
+            act.code,
+            act.bquant,
+            act.price,
+            act.sumi,
+            act.disc_abs,
+            act.disc_perc,
+            act.sumn,
+            act.tr_position,
+            pn.description,
+            aa.avolta_level,
+            aa.avolta_id,
+            ca.discount_cards,
+            ca.vip_voucher,
+            ca.partner_voucher
+           FROM silver.act_items act
+             LEFT JOIN promodata pd ON pd.uniq = act.uniq AND pd.position_tr = act.tr_position
+             LEFT JOIN silver.reference_promo_id pn ON pn.promo_id = pd.promodiscnumber AND pn.flag_shop =
+                CASE
+                    WHEN act.cashcode::text ~~ '1%'::text THEN 'RUDP'::text
+                    WHEN act.cashcode::text ~~ '28%'::text THEN 'KZDF'::text
+                    ELSE 'RUDF'::text
+                END
+             LEFT JOIN avoltaagg aa ON aa.uniq = act.uniq AND aa.cashcode = act.cashcode AND aa.checknum = act.checknum
+             LEFT JOIN couponagg ca ON ca.uniq = act.uniq AND ca.cashcode = act.cashcode AND ca.checknum = act.checknum
+          WHERE (act.disc_abs > 0::numeric OR act.disc_perc > 0::numeric) AND act.name !~~ '%Товар упакован в cейф-пакет%'::text
+        )
+      SELECT l.company,
+        l.duty,
+        l.location_name,
+        l.store_name,
+        bd.cashcode,
+        bd.sname,
+        COALESCE(bd.discount_cards, '-'::text) AS discount_cards,
+        bd.checknum,
+        bd.tr_date,
+        bd.tr_time,
+        bd.name,
+        bd.code,
+        bd.bquant,
+        bd.price,
+        bd.sumi,
+        bd.disc_abs,
+        bd.sumn,
+        bd.description,
+        COALESCE(bd.avolta_level, '-'::text) AS avolta_level,
+        COALESCE(bd.avolta_id, '-'::text) AS avolta_id,
+        COALESCE(bd.vip_voucher, '-'::text) AS vip_voucher,
+        COALESCE(bd.partner_voucher, '-'::text) AS partner_voucher
+      FROM basedata bd
+      LEFT JOIN bronze.reference_locations l ON l.store_code = "left"(bd.cashcode::text, 3)::integer
+      WHERE bd.description <> 'Скидка на сейф-пакет'::text
+
+  # ----- Dash - Promotions ----------------------------------------------------------------------
+  - name: "Gold: Dash - Promotions"
+    target_table: "gold.dash_promotions"
+    select_query: |
+      WITH promodata AS (
+         SELECT acdopdata_promo_number.uniq,
+            acdopdata_promo_number.position_tr,
+            max(
+                CASE
+                    WHEN acdopdata_promo_number.data_type = 'PROMODISC'::text THEN acdopdata_promo_number.data_value
+                    ELSE NULL::text
+                END) AS promo_disc_number
+           FROM silver.acdopdata_promo_number
+          GROUP BY acdopdata_promo_number.uniq, acdopdata_promo_number.position_tr
+        ), avoltaagg AS (
+         SELECT acdopdata_avolta_club.uniq,
+            acdopdata_avolta_club.cashcode,
+            acdopdata_avolta_club.checknum,
+            max(
+                CASE
+                    WHEN acdopdata_avolta_club.data_type = 'NDISC'::text THEN acdopdata_avolta_club.data_value
+                    ELSE NULL::text
+                END) AS avolta_level,
+            max(
+                CASE
+                    WHEN acdopdata_avolta_club.data_type = 'LCUSID'::text THEN acdopdata_avolta_club.data_value
+                    ELSE NULL::text
+                END) AS avolta_id
+           FROM silver.acdopdata_avolta_club
+          GROUP BY acdopdata_avolta_club.uniq, acdopdata_avolta_club.cashcode, acdopdata_avolta_club.checknum
+        ), couponagg AS (
+         SELECT acdopdata_coupons.uniq,
+            acdopdata_coupons.cashcode,
+            acdopdata_coupons.checknum,
+            max(
+                CASE
+                    WHEN acdopdata_coupons.coupon_code = '741123369986'::text THEN 'Сотрудники и Экипаж 20%'::text
+                    WHEN acdopdata_coupons.coupon_code = '741123369987'::text THEN 'Руководители подразделений 25%'::text
+                    WHEN acdopdata_coupons.coupon_code = '741123369988'::text THEN 'Руководители структур 30%'::text
+                    WHEN acdopdata_coupons.coupon_code = '741123369989'::text THEN 'Акционеры и партнёры 50%'::text
+                    WHEN acdopdata_coupons.coupon_code = '0242'::text THEN 'VIP 15% VKO DP'::text
+                    WHEN acdopdata_coupons.coupon_code = '10999'::text THEN 'VIP АэроРегион 15%'::text
+                    WHEN acdopdata_coupons.coupon_code = '741123369990'::text THEN 'Предзаказ 10%'::text
+                    WHEN acdopdata_coupons.coupon_code = '0241'::text THEN 'Регстаэр ВИП 15% VKO Pilot Shop'::text
+                    WHEN acdopdata_coupons.coupon_code = '6051'::text THEN 'Регстаэр ВИП 20%'::text
+                    WHEN acdopdata_coupons.coupon_code = '0217'::text THEN 'Регстаэр ВИП 25% VKO Pilot Shop'::text
+                    WHEN acdopdata_coupons.coupon_code = '6054'::text THEN 'Регстаэр ВИП 30%'::text
+                    WHEN acdopdata_coupons.coupon_code = ANY (ARRAY['150200'::text, '150300'::text, '150333'::text, '150400'::text, '150222'::text]) THEN 'Регстаэр ВИП 50% VKO T3'::text
+                    ELSE NULL::text
+                END) AS discount_cards,
+            max(
+                CASE
+                    WHEN acdopdata_coupons.coupon_code ~~ '999%'::text THEN acdopdata_coupons.coupon_code
+                    ELSE NULL::text
+                END) AS vip_voucher,
+            max(
+                CASE
+                    WHEN acdopdata_coupons.coupon_code ~~ 'FANDS%'::text THEN 'FUN AND SUN'::text
+                    ELSE NULL::text
+                END) AS partner_voucher
+           FROM silver.acdopdata_coupons
+          GROUP BY acdopdata_coupons.uniq, acdopdata_coupons.cashcode, acdopdata_coupons.checknum
+        ), exchangerates AS (
+         SELECT acm_payments.tr_date,
+            max(
+                CASE
+                    WHEN acm_payments.valcode = 3 THEN acm_payments.nrate
+                    ELSE NULL::numeric
+                END) AS nrate_eur,
+            max(
+                CASE
+                    WHEN acm_payments.valcode = 5 THEN acm_payments.nrate
+                    ELSE NULL::numeric
+                END) AS nrate_rub,
+            acm_payments.server
+           FROM silver.acm_payments
+          GROUP BY acm_payments.tr_date, acm_payments.server
+        ), basedata AS (
+         SELECT act.server,
+            act.uniq,
+            act.cashcode,
+            act.sname,
+            act.checknum,
+            act.shift,
+            act.tr_date,
+            to_char(act.tr_time::interval, 'HH24:MI:SS'::text) AS tr_time,
+            act.name,
+            act.code,
+            act.bquant,
+            act.price,
+            act.sumi,
+            act.disc_abs,
+            act.disc_perc,
+            act.sumb,
+            act.tr_position,
+            pn.description,
+            aa.avolta_level,
+            aa.avolta_id,
+            ca.discount_cards,
+            ca.vip_voucher,
+            ca.partner_voucher
+           FROM silver.act_items act
+             LEFT JOIN promodata pd ON pd.uniq = act.uniq AND pd.position_tr = act.tr_position
+             LEFT JOIN silver.reference_promo_id pn ON pn.promo_id = pd.promo_disc_number AND pn.flag_shop =
+                CASE
+                    WHEN act.cashcode::text ~~ '1%'::text THEN 'RUDP'::text
+                    WHEN act.cashcode::text ~~ '28%'::text THEN 'KZDF'::text
+                    ELSE 'RUDF'::text
+                END
+             LEFT JOIN avoltaagg aa ON aa.uniq = act.uniq AND aa.cashcode = act.cashcode AND aa.checknum = act.checknum
+             LEFT JOIN couponagg ca ON ca.uniq = act.uniq AND ca.cashcode = act.cashcode AND ca.checknum = act.checknum
+          WHERE (act.disc_perc > 0::numeric OR act.disc_abs > 0::numeric) AND act.name !~~ '%Товар упакован в cейф-пакет%'::text AND act.opcode = 50 AND pn.description <> 'Скидка на сейф-пакет'::text
+        ), final AS (
+         SELECT EXTRACT(year FROM bd.tr_date) AS year,
+            'Q'::text || EXTRACT(quarter FROM bd.tr_date) AS quarter,
+            to_char(bd.tr_date::timestamp with time zone, 'FMMonth'::text) AS month,
+            EXTRACT(week FROM bd.tr_date) AS week,
+            l.company,
+            l.duty,
+            l.location_name AS location,
+            l.store_name AS store,
+            bd.tr_date,
+            bd.server,
+            sum(bd.price * conv.pricefactor)::numeric(10,2) AS sum_price_rub,
+            sum(bd.disc_abs * conv.pricefactor)::numeric(10,2) AS sum_discount_rub,
+            sum(bd.sumb * conv.pricefactor)::numeric(10,2) AS sum_final_price_rub,
+            count(
+                CASE
+                    WHEN bd.discount_cards IS NOT NULL THEN 1
+                    ELSE NULL::integer
+                END) AS qty_discount_cards,
+            COALESCE(sum(
+                CASE
+                    WHEN bd.discount_cards IS NOT NULL THEN bd.disc_abs * conv.pricefactor
+                    ELSE NULL::numeric
+                END), 0::numeric)::numeric(10,2) AS sum_discount_cards_rub,
+            count(
+                CASE
+                    WHEN bd.avolta_level IS NOT NULL THEN 1
+                    ELSE NULL::integer
+                END) AS qty_avolta,
+            COALESCE(sum(
+                CASE
+                    WHEN bd.avolta_level IS NOT NULL THEN bd.disc_abs * conv.pricefactor
+                    ELSE NULL::numeric
+                END), 0::numeric)::numeric(10,2) AS sum_avolta_rub,
+            count(
+                CASE
+                    WHEN bd.vip_voucher IS NOT NULL THEN 1
+                    ELSE NULL::integer
+                END) AS qty_vip_vouchers,
+            COALESCE(sum(
+                CASE
+                    WHEN bd.vip_voucher IS NOT NULL THEN bd.disc_abs * conv.pricefactor
+                    ELSE NULL::numeric
+                END), 0::numeric)::numeric(10,2) AS sum_vip_voucher_rub,
+            count(
+                CASE
+                    WHEN bd.partner_voucher IS NOT NULL THEN 1
+                    ELSE NULL::integer
+                END) AS qty_partner_voucher,
+            COALESCE(sum(
+                CASE
+                    WHEN bd.partner_voucher IS NOT NULL THEN bd.disc_abs * conv.pricefactor
+                    ELSE NULL::numeric
+                END), 0::numeric)::numeric(10,2) AS sum_partner_voucher_rub
+           FROM basedata bd
+             LEFT JOIN bronze.reference_locations l ON l.store_code = "left"(bd.cashcode::text, 3)::integer
+             LEFT JOIN exchangerates er ON er.tr_date = bd.tr_date AND er.server = bd.server
+             LEFT JOIN LATERAL ( SELECT
+                        CASE
+                            WHEN bd.server = 'DC1-SRV-KC01'::text THEN COALESCE(er.nrate_eur, 1::numeric)
+                            WHEN bd.server = 'DC1-SRV-KC03'::text THEN COALESCE(er.nrate_eur, 1::numeric) / NULLIF(COALESCE(er.nrate_rub, 1::numeric), 0::numeric)
+                            ELSE 1::numeric
+                        END AS pricefactor) conv ON true
+          GROUP BY l.company, l.duty, l.location_name, l.store_name, bd.tr_date, bd.server
+        )
+      SELECT year,
+        quarter,
+        month,
+        week,
+        company,
+        duty,
+        location,
+        store,
+        tr_date,
+        sum_price_rub,
+        sum_discount_rub,
+        sum_final_price_rub,
+        qty_discount_cards,
+        sum_discount_cards_rub,
+        qty_avolta,
+        sum_avolta_rub,
+        qty_vip_vouchers,
+        sum_vip_voucher_rub,
+        qty_partner_voucher,
+        sum_partner_voucher_rub,
+        sum_discount_rub - sum_discount_cards_rub - sum_avolta_rub - sum_vip_voucher_rub - sum_partner_voucher_rub AS sum_promo_rub
+      FROM final
+
+  # ----- Report - Discount Cards ----------------------------------------------------------------------
+  - name: "Gold: Report - Discount Cards"
+    target_table: "gold.report_discount_cards"
+    select_query: |
+      SELECT
+        location_name,
+        (to_char(tr_date::timestamp with time zone, 'Month'::text) || ' '::text) || EXTRACT(year FROM tr_date) AS period,
+        store_name,
+        cashcode,
+        sname,
+        discount_cards,
+        checknum,
+        tr_date,
+        tr_time,
+        item_name,
+        bquant,
+        price,
+        sumi,
+        disc_abs,
+        sumn
+      FROM gold.report_promotions
+      WHERE discount_cards <> '-'::text
+
+  # ----- Report - Shifts ----------------------------------------------------------------------
+  - name: "Gold: Report - Shifts"
+    target_table: "gold.report_shifts"
+    select_query: |
+      WITH baseshifts AS (
+         SELECT acs_shifts.cashcode,
+            acs_shifts.fshift,
+            acs_shifts.db,
+            acs_shifts.de,
+            acs_shifts.fssale,
+            acs_shifts.fsback,
+            acs_shifts.fcsale,
+            acs_shifts.fcback,
+            acs_shifts.ectserial
+           FROM silver.acs_shifts
+        ), shiftops AS (
+         SELECT s.cashcode,
+            s.fshift,
+            sum(
+                CASE
+                    WHEN a.valcode = 1 AND a.opcode = 70 THEN a.sumn
+                    ELSE 0::numeric
+                END) AS cash,
+            sum(
+                CASE
+                    WHEN a.valcode <> 1 AND a.opcode = 70 THEN a.sumn
+                    ELSE 0::numeric
+                END) AS cards,
+            sum(
+                CASE
+                    WHEN a.valcode = 1 AND a.opcode = 72 THEN a.sumn
+                    ELSE 0::numeric
+                END) AS cashchange,
+            sum(
+                CASE
+                    WHEN a.valcode = 1 AND a.opcode = 74 THEN a.sumn
+                    ELSE 0::numeric
+                END) AS cashrefund,
+            sum(
+                CASE
+                    WHEN a.valcode <> 1 AND a.opcode = 74 THEN a.sumn
+                    ELSE 0::numeric
+                END) AS cardrefund,
+            max(a.fserial) AS serial
+           FROM baseshifts s
+             LEFT JOIN silver.acm_payments a ON a.cashcode = s.cashcode AND a.fshift = s.fshift
+          GROUP BY s.cashcode, s.fshift
+        ), cashiernames AS (
+         SELECT s.cashcode,
+            s.fshift,
+            ( SELECT a.sname
+                   FROM silver.acm_payments a
+                  WHERE a.cashcode = s.cashcode AND a.fshift = s.fshift
+                  ORDER BY (
+                        CASE
+                            WHEN a.checknum = 1 THEN 0
+                            ELSE 1
+                        END), a.checknum
+                 LIMIT 1) AS first_cashier,
+            ( SELECT a.sname
+                   FROM silver.acm_payments a
+                  WHERE a.cashcode = s.cashcode AND a.fshift = s.fshift
+                  ORDER BY a.checknum DESC
+                 LIMIT 1) AS last_cashier
+           FROM baseshifts s
+        ), shiftvat AS (
+         SELECT a.cashcode,
+            a.fshift,
+            sum(
+                CASE
+                    WHEN a.vatrate1 = 10::numeric AND a.opcode = 50 THEN a.vatsum1
+                    ELSE 0::numeric
+                END) AS vat10,
+            sum(
+                CASE
+                    WHEN a.vatrate1 = 22::numeric AND a.opcode = 50 THEN a.vatsum1
+                    ELSE 0::numeric
+                END) AS vat22,
+            sum(
+                CASE
+                    WHEN a.vatrate1 = 20::numeric AND a.opcode = 50 THEN a.vatsum1
+                    ELSE 0::numeric
+                END) AS vat20,
+            sum(
+                CASE
+                    WHEN a.vatrate1 = 5::numeric AND a.opcode = 50 THEN a.vatsum1
+                    ELSE 0::numeric
+                END) AS vat5,
+            sum(
+                CASE
+                    WHEN a.vatrate1 = 7::numeric AND a.opcode = 50 THEN a.vatsum1
+                    ELSE 0::numeric
+                END) AS vat7,
+            sum(
+                CASE
+                    WHEN a.vatrate1 = 10::numeric AND a.opcode = 58 THEN a.vatsum1
+                    ELSE 0::numeric
+                END) AS refvat10,
+            sum(
+                CASE
+                    WHEN a.vatrate1 = 22::numeric AND a.opcode = 58 THEN a.vatsum1
+                    ELSE 0::numeric
+                END) AS refvat22,
+            sum(
+                CASE
+                    WHEN a.vatrate1 = 20::numeric AND a.opcode = 58 THEN a.vatsum1
+                    ELSE 0::numeric
+                END) AS refvat20,
+            sum(
+                CASE
+                    WHEN a.vatrate1 = 5::numeric AND a.opcode = 58 THEN a.vatsum1
+                    ELSE 0::numeric
+                END) AS refvat5,
+            sum(
+                CASE
+                    WHEN a.vatrate1 = 7::numeric AND a.opcode = 58 THEN a.vatsum1
+                    ELSE 0::numeric
+                END) AS refvat7
+           FROM silver.act_items a
+             JOIN baseshifts s ON a.cashcode = s.cashcode AND a.fshift = s.fshift
+          GROUP BY a.cashcode, a.fshift
+        )
+        SELECT l.company,
+          l.location_name,
+          bs.cashcode,
+          bs.ectserial,
+          so.serial,
+          bs.fshift,
+          cn.first_cashier,
+          cn.last_cashier,
+          to_char(bs.db::timestamp with time zone, 'YYYY-MM-DD HH24:MI:SS'::text) AS shift_started_at,
+          to_char(bs.de::timestamp with time zone, 'YYYY-MM-DD HH24:MI:SS'::text) AS shift_ended_at,
+          (bs.fssale - bs.fsback)::numeric(10,2) AS total_revenue,
+          (so.cash - so.cashchange - so.cashrefund)::numeric(10,2) AS revenue_cash,
+          so.cards::numeric(10,2) AS revenue_cards,
+          COALESCE((v.vat22 - v.refvat22)::numeric(10,2), 0::numeric) AS vat_22,
+          COALESCE((v.vat10 - v.refvat10)::numeric(10,2), 0::numeric) AS vat_10,
+          COALESCE((v.vat20 - v.refvat20)::numeric(10,2), 0::numeric) AS vat_20,
+          COALESCE((v.vat5 - v.refvat5)::numeric(10,2), 0::numeric) AS vat_5,
+          COALESCE((v.vat7 - v.refvat7)::numeric(10,2), 0::numeric) AS vat_7,
+          bs.fcsale AS sales_qty,
+          bs.fcback AS refunds_qty,
+          so.cashrefund::numeric(10,2) AS refunds_cash,
+          so.cardrefund::numeric(10,2) AS refunds_cards
+      FROM baseshifts bs
+      LEFT JOIN shiftops so ON so.cashcode = bs.cashcode AND so.fshift = bs.fshift
+      LEFT JOIN cashiernames cn ON cn.cashcode = bs.cashcode AND cn.fshift = bs.fshift
+      LEFT JOIN shiftvat v ON v.cashcode = bs.cashcode AND v.fshift = bs.fshift
+      LEFT JOIN bronze.reference_locations l ON l.store_code = "left"(bs.cashcode::text, 3)::integer
+
+  # ----- Report - SCO ----------------------------------------------------------------------
+  - name: "Gold: Report - SCO"
+    target_table: "gold.report_sco"
+    select_query: |
+      WITH cte_main AS (
+         SELECT l.company,
+            l.location_name,
+            l.store_name,
+            sum(
+                CASE
+                    WHEN s.cashcode::text !~~ '___5_'::text AND s.cashcode::text !~~ '28%'::text THEN s.sumn
+                    ELSE NULL::numeric
+                END) AS pos_sum,
+            sum(
+                CASE
+                    WHEN s.cashcode::text ~~ '___5_'::text THEN s.sumn
+                    ELSE NULL::numeric
+                END) AS sco_sum
+           FROM silver.act_items s
+             LEFT JOIN bronze.reference_locations l ON l.store_code = "left"(s.cashcode::text, 3)::integer
+          GROUP BY l.company, l.location_name, l.store_name
+         HAVING sum(
+                CASE
+                    WHEN s.cashcode::text ~~ '___5_'::text THEN 1
+                    ELSE 0
+                END) > 0 AND sum(
+                CASE
+                    WHEN s.cashcode::text !~~ '___5_'::text THEN 1
+                    ELSE 0
+                END) > 0
+        )
+      SELECT company,
+        location_name,
+        store_name,
+        pos_sum,
+        sco_sum,
+        (sco_sum * 100.0 / NULLIF(pos_sum + sco_sum, 0::numeric))::numeric(10,2) AS share_pct_sco
+      FROM cte_main
+
+  # ----- Report - Safe Bags ----------------------------------------------------------------------
+  - name: "Gold: Report - Safe Bags"
+    target_table: "gold.report_safe_bags"
+    select_query: |
+      SELECT DISTINCT l.company,
+        l.location_name,
+        l.store_name,
+        i.tr_date,
+        i.tr_time,
+        i.op_type,
+        i.pricetypename,
+        i.checknum,
+        i.cashcode,
+        i.name,
+        i.code,
+        i.bquant,
+        i.price,
+        i.sumi,
+        i.vatrate1,
+        i.vatsum1
+      FROM silver.act_items i
+      LEFT JOIN bronze.reference_locations l ON l.store_code = "left"(i.cashcode::text, 3)::integer
+      WHERE i.name ~~ '%cейф-пакет%'::text
+
+  # ----- Report - KYFO ----------------------------------------------------------------------
+  - name: "Gold: Report - KYFO"
+    target_table: "gold.report_kyfo"
+    select_query: |
+      WITH maindata AS (
+         SELECT p.uniq,
+            l.company,
+            l.duty,
+            l.location_name,
+            l.store_name,
+            p.tr_date,
+                CASE
+                    WHEN p.opcode = 70 THEN 'Продажа'::text
+                    ELSE 'Возврат'::text
+                END AS type,
+            p.cashcode,
+            p.checknum,
+            p.shift,
+                CASE
+                    WHEN p.opcode = 70 THEN p.sumn
+                    ELSE - p.sumn
+                END AS paid_by_kyfo,
+            r.sumn,
+            COALESCE(k.kyfo_id, '-'::text) AS kyfo_id,
+            COALESCE(k.kyfo_order, '-'::text) AS kyfo_order
+           FROM silver.acm_payments p
+             LEFT JOIN silver.acdopdata_kyfo k ON k.uniq = p.uniq AND k.cashcode = p.cashcode AND k.checknum = p.checknum
+             LEFT JOIN silver.acc_receipts r ON r.uniq = p.uniq AND r.cashcode = p.cashcode AND r.checknum = p.checknum
+             LEFT JOIN bronze.reference_locations l ON l.store_code = "left"(p.cashcode::text, 3)::integer
+          WHERE p.valcode = 40
+        )
+      SELECT DISTINCT company,
+        duty,
+        location_name,
+        store_name,
+        tr_date,
+        type,
+        cashcode,
+        checknum,
+        shift,
+        paid_by_kyfo,
+        sumn,
+        CASE
+            WHEN sumn <> 0::numeric THEN paid_by_kyfo / sumn * 100::numeric
+            ELSE 0::numeric
+        END::numeric(5,2) AS kyfo_shares_in_receipt,
+        kyfo_id,
+        kyfo_order
+      FROM maindata
+
+  # ----- Report - Items ----------------------------------------------------------------------
+  - name: "Gold: Report - Items"
+    target_table: "gold.report_items"
+    select_query: |
+      WITH sipmol AS (
+         SELECT DISTINCT ON (sip.uniq, sip.position_tr) sip.uniq,
+            sip.position_tr,
+            sip.data_value AS sip_number,
+            mol.name AS sip_name
+           FROM silver.acdopdata_sip sip
+             LEFT JOIN bronze.mol_users mol ON mol.login = sip.data_value AND mol.flag_shop =
+                CASE
+                    WHEN sip.cashcode::text ~~ '1%'::text THEN 'RUDP'::text
+                    WHEN sip.cashcode::text ~~ '28%'::text THEN 'KZDF'::text
+                    ELSE 'RUDF'::text
+                END
+          ORDER BY sip.uniq, sip.position_tr, mol.name
+        )
+      SELECT DISTINCT l.company,
+          l.location_name,
+          l.store_name,
+          i.tr_date,
+          i.tr_time,
+          i.op_type,
+          i.pricetypename,
+          i.checknum,
+          i.cashcode,
+          i.sname,
+          i.name,
+          i.code,
+          i.bquant,
+          i.price,
+          i.disc_abs,
+          CASE
+            WHEN i.price <> 0::numeric THEN ((i.price - i.sumi) / i.price * 100::numeric)::numeric(10,2)
+            ELSE 0::numeric
+          END AS pct_discount,
+          i.sumi,
+          i.vatrate1,
+          i.vatsum1,
+          COALESCE(sm.sip_number, '-'::text) AS sip_number,
+          COALESCE(sm.sip_name, '-'::text) AS sip_name
+      FROM silver.act_items i
+      LEFT JOIN bronze.reference_locations l ON l.store_code = left(i.cashcode::text, 3)::integer
+      LEFT JOIN sipmol sm ON sm.uniq = i.uniq AND sm.position_tr = i.tr_position
+      WHERE i.name !~~ '%cейф-пакет%'::text
+
+  # ----- Report - Destinations  ----------------------------------------------------------------------
+  - name: "Gold: Report Destinations"
+    target_table: "gold.report_destinations"
+    select_query: |
+      WITH pax_data AS (
+      SELECT
+        uniq,
+        MAX(CASE WHEN data_type = 'DP' THEN data_value END) AS departure_code,
+        MAX(CASE WHEN data_type = 'DS' THEN data_value END) AS destination_code,
+        MAX(CASE WHEN data_type = 'FL' THEN data_value END) AS flight_number
+      FROM silver.acdopdata_pax
+      GROUP BY uniq
+      ),
+      price_type AS (
+         SELECT
+             uniq,
+             MAX(pricetypename) AS price_type
+         FROM silver.act_items
+         GROUP BY uniq
+      ),
+      exchange_rate AS (
+         SELECT
+             uniq,
+             MAX(CASE WHEN valcode = 5 THEN nrate ELSE 1 END) AS nrate_rub
+         FROM silver.acm_payments
+         GROUP BY uniq
+      )
+      SELECT
+        l.city,
+        acc.date_beg AS tr_date,
+        CASE
+          WHEN pax.departure_code = l.iata THEN 'Вылет'
+          ELSE 'Прилёт'
+          END AS direction,
+        pt.price_type AS pricetypename,
+        COALESCE(pax.departure_code, 'NO BP') AS departure_code,
+        COALESCE(pax.destination_code, 'NO BP') AS arrival_code,
+        COALESCE(dpc.city, 'NO BP') AS departure_city,
+        COALESCE(dsc.city, 'NO BP') AS arrival_city,
+        COALESCE(dpc.country_name, 'NO BP') AS departure_country,
+        COALESCE(dsc.country_name, 'NO BP') AS arrival_country,
+        COUNT(DISTINCT acc.uniq)::INT AS receipts_qty,
+        CASE
+          WHEN l.city = 'Астана' THEN SUM(acc.sumn) / NULLIF(er.nrate_rub, 0)
+          ELSE SUM(acc.sumn)
+        END AS total_rub
+        FROM silver.acc_receipts acc
+         INNER JOIN pax_data pax ON pax.uniq = acc.uniq
+         LEFT JOIN price_type pt ON pt.uniq = acc.uniq
+         LEFT JOIN exchange_rate er ON er.uniq = acc.uniq
+         LEFT JOIN bronze.reference_locations l ON l.store_code = LEFT(acc.cashcode::text, 3)::integer
+         LEFT JOIN bronze.reference_iata_codes dpc ON dpc.iata_code = pax.departure_code
+         LEFT JOIN bronze.reference_iata_codes dsc ON dsc.iata_code = pax.destination_code
+      GROUP BY
+        l.city,
+        acc.date_beg,
+        CASE
+          WHEN pax.departure_code = l.iata THEN 'Вылет'
+          ELSE 'Прилёт'
+        END,
+        pt.price_type,
+        COALESCE(pax.departure_code, 'NO BP'),
+        COALESCE(pax.destination_code, 'NO BP'),
+        COALESCE(dpc.city, 'NO BP'),
+        COALESCE(dsc.city, 'NO BP'),
+        COALESCE(dpc.country_name, 'NO BP'),
+        COALESCE(dsc.country_name, 'NO BP'),
+        er.nrate_rub
+
+  # ----- Report - Categories ----------------------------------------------------------------------
+  - name: "Gold: Report Categories"
+    target_table: "gold.report_categories"
+    select_query: |
+      WITH ExchangeRates AS
+         (
+             SELECT
+                 tr_date,
+                 MAX(CASE WHEN valcode = 3 THEN nrate END) AS nrate_eur,
+                 MAX(CASE WHEN valcode = 5 THEN nrate END) AS nrate_rub,
+                 server
+             FROM
+                 silver.acm_payments
+             GROUP BY
+                 tr_date, server
+         ),
+      BaseData AS
+         (
+             SELECT
+                 L.company,
+                 L.location_name,
+                 L.store_name,
+                 I.server,
+                 I.tr_date,
+                 COALESCE(C.category_root, 'Без Кода') AS category_root,
+                 SUM(I.bquant) AS qty,
+                 SUM(I.sumi) AS total
+             FROM silver.act_items I
+                 LEFT JOIN bronze.reference_locations L ON L.store_code = left(i.cashcode::text, 3)::integer
+                 LEFT JOIN bronze.reference_item_category C ON C.item_code = I.code::text
+             WHERE I.name NOT LIKE '%cейф-пакет%' AND I.code NOT IN ('138996','138994') AND I.opcode = 50
+             GROUP BY
+                 L.company,
+                 L.location_name,
+                 L.store_name,
+                 I.server,
+                 I.tr_date,
+                 C.category_root
+         )
+      SELECT
+        BD.company,
+        BD.location_name,
+        BD.store_name,
+        BD.tr_date,
+        BD.category_root,
+        BD.qty,
+        CASE WHEN BD.server = 'DC1-SRV-KC01' THEN BD.total * ER.nrate_eur
+         WHEN BD.server = 'DC1-SRV-KC03' THEN BD.total * ER.nrate_eur / ER.nrate_rub
+         ELSE BD.total END AS total_rub
+      FROM
+        BaseData BD
+      LEFT JOIN ExchangeRates ER ON ER.tr_date = BD.tr_date AND ER.server = BD.server
+
+  # ----- Report - Cashiers ----------------------------------------------------------------------
+  - name: "Gold: Report Cashiers"
+    target_table: "gold.report_cashiers"
+    select_query: |
+      SELECT l.company,
+       l.location_name,
+       u.name,
+       r.date_beg,
+       count(
+               CASE
+                   WHEN r.tr_type = 'Продажа'::text THEN r.checknum
+                   ELSE NULL::integer
+                   END) AS qty_of_sales,
+       count(
+               CASE
+                   WHEN r.tr_type <> 'Продажа'::text THEN r.checknum
+                   ELSE NULL::integer
+                   END) AS qty_of_refunds,
+       COALESCE(sum(
+                        CASE
+                            WHEN r.tr_type = 'Продажа'::text THEN r.sumn
+                            ELSE NULL::numeric
+                            END), 0::numeric) AS sum_of_sales_nc,
+       COALESCE(sum(
+                        CASE
+                            WHEN r.tr_type <> 'Продажа'::text THEN r.sumn
+                            ELSE NULL::numeric
+                            END), 0::numeric) AS sum_of_refunds_nc
+      FROM silver.acc_receipts r
+         LEFT JOIN bronze.reference_locations l ON l.store_code = "left"(r.cashcode::text, 3)::integer
+         JOIN bronze.mol_users u ON u.code = r.scode AND u.flag_shop =
+                                                         CASE
+                                                             WHEN r.cashcode::text ~~ '1%'::text THEN 'RUDF'::text
+                                                             WHEN r.cashcode::text ~~ '28%'::text THEN 'KZDF'::text
+                                                             ELSE 'RUDP'::text
+                                                             END
+      GROUP BY l.company, l.location_name, u.name, r.date_beg
+
+  # ----- Report - Top 20 Items ----------------------------------------------------------------------
+  - name: "Gold: Top 20 Items"
+    target_table: "gold.report_top_items"
+    select_query: |
+      WITH ExchangeRate AS
+         (
+             SELECT
+                 AVG(P.nrate) AS avg_rate_kzt_to_rub
+             FROM silver.acm_payments P
+                 LEFT JOIN bronze.reference_locations L ON L.store_code = LEFT(P.cashcode::text, 3)::int
+             WHERE L.company = 'DCA'
+               AND P.valcode = 5
+         ),
+      SKUSales AS
+         (
+             SELECT
+                 L.company,
+                 I.code,
+                 I.name,
+                 C.category_root,
+                 SUM(CASE
+                         WHEN R.tr_type = 'Продажа' THEN
+                             CASE
+                                 WHEN L.company = 'DCA' THEN I.sumn / ER.avg_rate_kzt_to_rub
+                                 ELSE I.sumn
+                                 END
+                         ELSE 0
+                     END) AS revenue_rub,
+                 SUM(CASE WHEN R.tr_type = 'Продажа' THEN I.bquant ELSE 0 END) AS qty,
+                 COUNT(DISTINCT R.uniq) AS receipts_with_item
+             FROM silver.acc_receipts R
+                      LEFT JOIN bronze.reference_locations L ON L.store_code = LEFT(R.cashcode::text, 3)::int
+                      LEFT JOIN silver.act_items I ON I.uniq = R.uniq
+                      LEFT JOIN bronze.reference_item_category C ON C.item_code = I.code::text
+                      CROSS JOIN ExchangeRate ER
+             WHERE R.tr_type = 'Продажа'
+               AND I.code IS NOT NULL
+               AND I.code NOT IN ('138994','138996','300042','138995', '253261','253260','253262', '297961','306432','306431', '306430','239839',
+                                  '297962','239838','239837')
+             GROUP BY
+                 L.company,
+                 C.category_root,
+                 I.code,
+                 I.name
+         ),
+      RankedData AS
+         (
+             SELECT
+                 Company,
+                 code,
+                 name,
+                 category_root,
+                 revenue_rub,
+                 qty,
+                 receipts_with_item,
+                 CASE WHEN qty > 0 THEN revenue_rub / qty ELSE 0 END AS avg_price_rub,
+                 RANK() OVER (ORDER BY revenue_rub DESC) AS group_rank,
+                 RANK() OVER (PARTITION BY company ORDER BY revenue_rub DESC) AS company_rank,
+                 revenue_rub * 100.0 / NULLIF(SUM(revenue_rub) OVER(PARTITION BY company), 0) AS share_within_company
+             FROM SKUSales
+         )
+      SELECT
+        company,
+        code,
+        name,
+        category_root,
+        revenue_rub,
+        qty,
+        avg_price_rub::numeric(15,2),
+        group_rank,
+        company_rank,
+        share_within_company::numeric(15,2)
+      FROM RankedData
+      WHERE
+        group_rank <= 20 OR company_rank <= 20
+
+  # ----- Report - Sales Velocity ----------------------------------------------------------------------
+  - name: "Gold: Sales Velocity"
+    target_table: "gold.report_sales_velocity"
+    select_query: |
+      WITH exchangerate AS (
+         SELECT avg(p.nrate) AS avg_rate_kzt_to_rub
+           FROM silver.acm_payments p
+             LEFT JOIN bronze.reference_locations l ON l.store_code = "left"(p.cashcode::text, 3)::integer
+          WHERE l.company = 'DCA'::text AND p.valcode = 5
+        ), salesvelocity AS (
+         SELECT l.company,
+            i.code AS sku_code,
+            i.name AS sku_name,
+            sum(
+                CASE
+                    WHEN r.tr_type = 'Продажа'::text THEN i.bquant
+                    ELSE 0::numeric
+                END) AS total_qty_sold,
+            count(DISTINCT r.date_beg) AS active_days,
+            sum(
+                CASE
+                    WHEN r.tr_type = 'Продажа'::text THEN
+                    CASE
+                        WHEN l.company = 'DCA'::text THEN i.sumn / er.avg_rate_kzt_to_rub
+                        ELSE i.sumn
+                    END
+                    ELSE 0::numeric
+                END) AS revenue_rub
+           FROM silver.acc_receipts r
+             LEFT JOIN bronze.reference_locations l ON l.store_code = "left"(r.cashcode::text, 3)::integer
+             LEFT JOIN silver.act_items i ON i.uniq = r.uniq
+             CROSS JOIN exchangerate er
+          WHERE r.tr_type = 'Продажа'::text AND i.code IS NOT NULL AND (i.code <> ALL (ARRAY[138994, 138996, 300042, 138995, 253261, 253260, 253262, 297961, 306432, 306431, 306430, 239839, 297962, 239838, 239837])) AND r.date_beg >= (CURRENT_DATE - '30 days'::interval)
+          GROUP BY l.company, i.code, i.name
+        )
+      SELECT company,
+          sku_code,
+          sku_name,
+          total_qty_sold,
+          revenue_rub::numeric(18,2) AS revenue_rub,
+          active_days,
+          (total_qty_sold::double precision / NULLIF(active_days, 0)::double precision)::numeric(10,2) AS avg_sales_velocity_day,
+          rank() OVER (PARTITION BY company ORDER BY (total_qty_sold::double precision / NULLIF(active_days, 0)::double precision) DESC) AS velocity_rank
+      FROM salesvelocity
+      WHERE active_days > 0
+
+  # ----- Report - ABC Paretto ----------------------------------------------------------------------
+  - name: "Gold: ABC Paretto"
+    target_table: "gold.report_abc_paretto"
+    select_query: |
+      WITH ExchangeRate AS
+         (
+             SELECT AVG(P.nrate) AS avg_rate_kzt_to_rub
+             FROM silver.acm_payments P
+                 LEFT JOIN bronze.reference_locations L ON L.store_code = LEFT(P.cashcode::text, 3)::int
+             WHERE L.company = 'DCA' AND P.valcode = 5
+         ),
+      CategorySales AS
+         (
+             SELECT
+                 L.company,
+                 C.category_root,
+                 SUM(CASE
+                         WHEN R.tr_type = 'Продажа' THEN
+                             CASE WHEN L.company = 'DCA' THEN I.sumn / ER.avg_rate_kzt_to_rub ELSE I.sumn END
+                         ELSE 0
+                     END) AS revenue_rub
+             FROM silver.acc_receipts R
+                      LEFT JOIN bronze.reference_locations L ON L.store_code = LEFT(R.cashcode::text, 3)::int
+                      LEFT JOIN silver.act_items I ON I.uniq = R.uniq
+                      LEFT JOIN bronze.reference_item_category C ON C.item_code = I.code::text
+                      CROSS JOIN ExchangeRate ER
+             WHERE R.tr_type = 'Продажа'
+               AND C.category_root IS NOT NULL
+             GROUP BY L.company, C.category_root
+         ),
+      CumulativeData AS
+         (
+             SELECT
+                 company,
+                 category_root,
+                 revenue_rub,
+                 SUM(revenue_rub) OVER(PARTITION BY company) AS total_company_revenue,
+                 SUM(revenue_rub) OVER(
+                     PARTITION BY company
+                     ORDER BY revenue_rub DESC, category_root
+                     ROWS UNBOUNDED PRECEDING
+                     ) AS cumulative_revenue
+             FROM CategorySales
+         ),
+      ABC_Classified AS
+         (
+             SELECT
+                 company,
+                 category_root,
+                 revenue_rub::numeric(15,2),
+                 (revenue_rub * 100.0 / total_company_revenue)::numeric(15,2) AS share_within_company,
+                 (cumulative_revenue * 100.0 / total_company_revenue)::numeric(15,2) AS cumulative_pct,
+                 CASE
+                     WHEN (cumulative_revenue * 100.0 / total_company_revenue) <= 80.0 THEN 'A'
+                     WHEN (cumulative_revenue * 100.0 / total_company_revenue) <= 95.0 THEN 'B'
+                     ELSE 'C'
+                 END AS abc_group
+             FROM CumulativeData
+         ),
+      ABC_Summary AS (
+         SELECT
+             company,
+             abc_group,
+             COUNT(category_root) AS qty_categories,
+             SUM(revenue_rub) AS total_revenue_group
+         FROM ABC_Classified
+         GROUP BY company, abc_group
+        )
+      SELECT
+        company,
+        abc_group,
+        qty_categories,
+        (qty_categories * 100.0 / SUM(qty_categories) OVER(PARTITION BY company))::numeric(15,2) AS pct_category,
+        total_revenue_group::numeric(15,2) AS revenue_group,
+        (total_revenue_group * 100.0 / SUM(total_revenue_group) OVER(PARTITION BY company))::numeric(15,2) AS pct_revenue
+      FROM ABC_Summary
+
+  # ----- Report - ABC ----------------------------------------------------------------------
+  - name: "Gold: ABC"
+    target_table: "gold.report_abc"
+    select_query: |
+      WITH exchangerate AS (
+        SELECT avg(p.nrate) AS avg_rate_kzt_to_rub
+        FROM silver.acm_payments p
+        LEFT JOIN bronze.reference_locations l ON l.store_code = "left"(p.cashcode::text, 3)::integer
+        WHERE l.company = 'DCA'::text AND p.valcode = 5
+      ), categorysales AS (
+        SELECT l.company,
+           c.category_root,
+           sum(
+                   CASE
+                       WHEN r.tr_type = 'Продажа'::text THEN
+                           CASE
+                               WHEN l.company = 'DCA'::text THEN i.sumn / er.avg_rate_kzt_to_rub
+                               ELSE i.sumn
+                               END
+                       ELSE 0::numeric
+                       END) AS revenue_rub
+        FROM silver.acc_receipts r
+             LEFT JOIN bronze.reference_locations l ON l.store_code = "left"(r.cashcode::text, 3)::integer
+             LEFT JOIN silver.act_items i ON i.uniq = r.uniq
+             LEFT JOIN bronze.reference_item_category c ON c.item_code = i.code::text
+             CROSS JOIN exchangerate er
+        WHERE r.tr_type = 'Продажа'::text AND c.category_root IS NOT NULL
+        GROUP BY l.company, c.category_root
+      ), cumulativedata AS (
+        SELECT categorysales.company,
+           categorysales.category_root,
+           categorysales.revenue_rub,
+           sum(categorysales.revenue_rub) OVER (PARTITION BY categorysales.company) AS total_company_revenue,
+           sum(categorysales.revenue_rub) OVER (PARTITION BY categorysales.company ORDER BY categorysales.revenue_rub DESC, categorysales.category_root ROWS UNBOUNDED PRECEDING) AS cumulative_revenue
+        FROM categorysales
+      ), abc_classified AS (
+        SELECT cumulativedata.company,
+           cumulativedata.category_root,
+           cumulativedata.revenue_rub::numeric(18,2) AS revenue_rub,
+           (cumulativedata.revenue_rub * 100.0 / cumulativedata.total_company_revenue)::numeric(5,2) AS share_in_company_pct,
+           (cumulativedata.cumulative_revenue * 100.0 / cumulativedata.total_company_revenue)::numeric(5,2) AS cumulative_pct,
+           CASE
+               WHEN (cumulativedata.cumulative_revenue * 100.0 / cumulativedata.total_company_revenue) <= 80.0 THEN 'A'::text
+               WHEN (cumulativedata.cumulative_revenue * 100.0 / cumulativedata.total_company_revenue) <= 95.0 THEN 'B'::text
+               ELSE 'C'::text
+               END AS abc_group
+        FROM cumulativedata
+      )
+      SELECT company,
+          abc_group,
+          category_root,
+          revenue_rub,
+          share_in_company_pct,
+          cumulative_pct
+      FROM abc_classified
+
+  # ----- Chart - Refunds ----------------------------------------------------------------------
+  - name: "Gold: Chart Refunds"
+    target_table: "gold.chart_tr_refunds"
+    select_query: |
+      WITH maindata AS (
+         SELECT l.company,
+            l.duty,
+            sum(
+                CASE
+                    WHEN r.tr_type = 'Продажа'::text THEN 1
+                    ELSE NULL::integer
+                END) AS qty_sales,
+            sum(
+                CASE
+                    WHEN r.tr_type = 'Возврат'::text THEN 1
+                    ELSE NULL::integer
+                END) AS qty_refunds
+           FROM silver.acc_receipts r
+             LEFT JOIN bronze.reference_locations l ON l.store_code = "left"(r.cashcode::text, 3)::integer
+          GROUP BY l.company, l.duty
+        )
+      SELECT company,
+        duty,
+        qty_sales,
+        qty_refunds,
+        (qty_refunds::numeric * 100.0 / qty_sales::numeric)::numeric(5,2) AS refunds_shares
+      FROM maindata
+
+  # ----- Chart - Avg Bill ----------------------------------------------------------------------
+  - name: "Gold: Chart Avg Bill"
+    target_table: "gold.chart_tr_avg_bill"
+    select_query: |
+      WITH itemdata AS (
+         SELECT l.company,
+            l.duty,
+            date_trunc('month'::text, i_1.tr_date::timestamp with time zone) AS datebeg,
+            i_1.pricetypename,
+            i_1.sumn,
+            i_1.uniq
+           FROM silver.act_items i_1
+             LEFT JOIN bronze.reference_locations l ON l.store_code = "left"(i_1.cashcode::text, 3)::integer
+          WHERE i_1.op_type = 'Продажа'::text
+        )
+      SELECT company,
+        duty,
+        datebeg,
+        pricetypename,
+        avg(sumn)::numeric(10,2) AS avg_receipt
+      FROM itemdata i
+      GROUP BY company, duty, datebeg, pricetypename
+
+  # ----- Chart - Sales and Refunds per Year ----------------------------------------------------------------------
+  - name: "Gold: Chart Sales and Refunds per Year"
+    target_table: "gold.chart_sales_and_refunds_year"
+    select_query: |
+      SELECT l.company,
+        l.duty,
+        r.tr_type,
+        date_trunc('year'::text, r.date_beg::timestamp with time zone) AS period_year,
+        sum(r.sumn) AS sum_national_curr,
+        count(r.tr_type) AS qty_total_receipts
+      FROM silver.acc_receipts r
+      LEFT JOIN bronze.reference_locations l ON l.store_code = "left"(r.cashcode::text, 3)::integer
+      GROUP BY l.company, l.duty, r.tr_type, (date_trunc('year'::text, r.date_beg::timestamp with time zone))
+
+  # ----- Chart - Sales and Refunds per Week ----------------------------------------------------------------------
+  - name: "Gold: Chart Sales and Refunds per Week"
+    target_table: "gold.chart_sales_and_refunds_week"
+    select_query: |
+      SELECT l.company,
+        l.duty,
+        r.tr_type,
+        EXTRACT(week FROM r.date_beg) AS week_number,
+        date_trunc('week'::text, r.date_beg::timestamp with time zone) AS period_week,
+        sum(r.sumn)::numeric(15,2) AS sum_national_curr,
+        count(r.tr_type) AS qty_total_receipts
+      FROM silver.acc_receipts r
+      LEFT JOIN bronze.reference_locations l ON l.store_code = "left"(r.cashcode::text, 3)::integer
+      GROUP BY l.company, l.duty, r.tr_type, (EXTRACT(week FROM r.date_beg)), (date_trunc('week'::text, r.date_beg::timestamp with time zone))
+
+  # ----- Chart - Sales and Refunds per Month ----------------------------------------------------------------------
+  - name: "Gold: Chart Sales and Refunds per Month"
+    target_table: "gold.chart_sales_and_refunds_month"
+    select_query: |
+      SELECT l.company,
+        l.duty,
+        r.tr_type,
+        date_trunc('month'::text, r.date_beg::timestamp with time zone) AS period_month,
+        sum(r.sumn)::numeric(15,2) AS sum_national_curr,
+        count(r.tr_type) AS qty_total_receipts
+      FROM silver.acc_receipts r
+      LEFT JOIN bronze.reference_locations l ON l.store_code = "left"(r.cashcode::text, 3)::integer
+      GROUP BY l.company, l.duty, r.tr_type, (date_trunc('month'::text, r.date_beg::timestamp with time zone))
+
+  # ----- Chart - Sales and Refunds per POS per Month ----------------------------------------------------------------------
+  - name: "Gold: Chart Sales and Refunds per POS per Month"
+    target_table: "gold.chart_sales_and_refunds_pos_month"
+    select_query: |
+      SELECT l.company,
+        l.duty,
+        l.store_name,
+        r.cashcode,
+        r.tr_type,
+        date_trunc('month'::text, r.date_beg::timestamp with time zone) AS period_month,
+        sum(r.sumn)::numeric(15,2) AS sum_national_curr,
+        count(r.tr_type) AS qty_total_receipts
+      FROM silver.acc_receipts r
+      LEFT JOIN bronze.reference_locations l ON l.store_code = "left"(r.cashcode::text, 3)::integer
+      GROUP BY l.company, l.duty, l.store_name, r.cashcode, r.tr_type, (date_trunc('month'::text, r.date_beg::timestamp with time zone))
+
+  # ----- Chart - Sales and Refunds per POS per Week ----------------------------------------------------------------------
+  - name: "Gold: Chart Sales and Refunds per POS per Week"
+    target_table: "gold.chart_sales_and_refunds_pos_week"
+    select_query: |
+      SELECT l.company,
+        l.duty,
+        l.store_name,
+        r.cashcode,
+        r.tr_type,
+        EXTRACT(week FROM r.date_beg) AS week_number,
+        date_trunc('week'::text, r.date_beg::timestamp with time zone) AS period_week,
+        sum(r.sumn)::numeric(15,2) AS sum_national_curr,
+        count(r.tr_type) AS qty_total_receipts
+      FROM silver.acc_receipts r
+      LEFT JOIN bronze.reference_locations l ON l.store_code = "left"(r.cashcode::text, 3)::integer
+      GROUP BY l.company, l.duty, l.store_name, r.cashcode, r.tr_type, (EXTRACT(week FROM r.date_beg)), (date_trunc('week'::text, r.date_beg::timestamp with time zone))
+
+  # ----- Chart - Sales and Refunds per POS per Year ----------------------------------------------------------------------
+  - name: "Gold: Chart Sales and Refunds per POS per Year"
+    target_table: "gold.chart_sales_and_refunds_pos_year"
+    select_query: |
+      SELECT l.company,
+        l.duty,
+        l.store_name,
+        r.cashcode,
+        r.tr_type,
+        date_trunc('year'::text, r.date_beg::timestamp with time zone) AS period_year,
+        sum(r.sumn)::numeric(15,2) AS sum_national_curr,
+        count(r.tr_type) AS qty_total_receipts
+      FROM silver.acc_receipts r
+      LEFT JOIN bronze.reference_locations l ON l.store_code = "left"(r.cashcode::text, 3)::integer
+      GROUP BY l.company, l.duty, l.store_name, r.cashcode, r.tr_type, (date_trunc('year'::text, r.date_beg::timestamp with time zone))
+
+  # ----- Chart - Sales and Refunds per Shop per Month ----------------------------------------------------------------------
+  - name: "Gold: Chart Sales and Refunds per Shop per Month"
+    target_table: "gold.chart_cot_sales_and_refunds_shop_month"
+    select_query: |
+      SELECT l.company,
+        l.duty,
+        l.store_name,
+        r.tr_type,
+        date_trunc('month'::text, r.date_beg::timestamp with time zone) AS period_month,
+        sum(r.sumn)::numeric(15,2) AS sum_national_curr,
+        count(r.tr_type) AS qty_total_receipts
+      FROM silver.acc_receipts r
+      LEFT JOIN bronze.reference_locations l ON l.store_code = "left"(r.cashcode::text, 3)::integer
+      GROUP BY l.company, l.duty, l.store_name, r.tr_type, (date_trunc('month'::text, r.date_beg::timestamp with time zone))
+
+  # ----- Chart - Sales and Refunds per Shop per Year ----------------------------------------------------------------------
+  - name: "Gold: Chart Sales and Refunds per Shop per Year"
+    target_table: "gold.chart_cot_sales_and_refunds_shop_year"
+    select_query: |
+      SELECT l.company,
+        l.duty,
+        l.store_name,
+        r.tr_type,
+        date_trunc('year'::text, r.date_beg::timestamp with time zone) AS period_year,
+        sum(r.sumn)::numeric(15,2) AS sum_national_curr,
+        count(r.tr_type) AS qty_total_receipts
+      FROM silver.acc_receipts r
+      LEFT JOIN bronze.reference_locations l ON l.store_code = "left"(r.cashcode::text, 3)::integer
+      GROUP BY l.company, l.duty, l.store_name, r.tr_type, (date_trunc('year'::text, r.date_beg::timestamp with time zone))
+
+  # ----- Chart - Sales and Refunds per Shop per Week ----------------------------------------------------------------------
+  - name: "Gold: Chart Sales and Refunds per Shop per Week"
+    target_table: "gold.chart_cot_sales_and_refunds_shop_week"
+    select_query: |
+      SELECT l.company,
+        l.duty,
+        l.store_name,
+        r.tr_type,
+        EXTRACT(week FROM r.date_beg) AS week_number,
+        date_trunc('week'::text, r.date_beg::timestamp with time zone) AS period_week,
+        sum(r.sumn)::numeric(15,2) AS sum_national_curr,
+        count(r.tr_type) AS qty_total_receipts
+      FROM silver.acc_receipts r
+      LEFT JOIN bronze.reference_locations l ON l.store_code = "left"(r.cashcode::text, 3)::integer
+      GROUP BY l.company, l.duty, l.store_name, r.tr_type, (EXTRACT(week FROM r.date_beg)), (date_trunc('week'::text, r.date_beg::timestamp with time zone))
+
+  # ----- Chart - Currency usage per Company ----------------------------------------------------------------------
+  - name: "Gold: Chart Currency usage per Company"
+    target_table: "gold.chart_ptw_currency_companies_ru"
+    select_query: |
+      WITH initialcalculation AS (
+         SELECT p.vc_type,
+            l.company,
+            sum(p.sumn)::numeric(15,2) AS val_sum,
+            count(p.sumn) AS val_count
+           FROM silver.acm_payments p
+             LEFT JOIN bronze.reference_locations l ON l.store_code = "left"(p.cashcode::text, 3)::integer
+          WHERE p.cashcode::text !~~ '28%'::text
+          GROUP BY p.vc_type, l.company
+        )
+      SELECT company,
+        vc_type AS currency,
+        val_sum AS sum_by_curr_type,
+        val_count AS qty_by_curr_type,
+        round((val_sum::double precision / sum(val_sum) OVER ()::double precision * 100::double precision)::numeric, 2) AS share_sum_by_curr_type,
+        round((val_count::double precision / sum(val_count) OVER ()::double precision * 100::double precision)::numeric, 2) AS share_usage_by_curr_type
+      FROM initialcalculation
+
+  # ----- Chart - Currency usage per Currency RU ----------------------------------------------------------------------
+  - name: "Gold: Chart Currency usage per Currency RU"
+    target_table: "gold.chart_ptw_currency_usage_ru"
+    select_query: |
+      WITH initialcalculation AS (
+         SELECT acm_payments.vc_type,
+            sum(acm_payments.sumn) AS val_sum,
+            count(acm_payments.sumn) AS val_count
+           FROM silver.acm_payments
+          WHERE acm_payments.cashcode::text !~~ '28%'::text
+          GROUP BY acm_payments.vc_type
+        )
+      SELECT vc_type AS curr_type,
+        val_sum AS sum_by_curr_type,
+        val_count AS qty_by_curr_type,
+        sum(val_sum) OVER () AS total_in_rub,
+        sum(val_count) OVER () AS total_qty,
+        round((val_sum::double precision / sum(val_sum) OVER ()::double precision * 100::double precision)::numeric, 2) AS share_sum_by_curr_type,
+        round((val_count::double precision / sum(val_count) OVER ()::double precision * 100::double precision)::numeric, 2) AS share_usage_by_curr_type
+      FROM initialcalculation
+
+  # ----- Chart - Currency usage per Currency KZ ----------------------------------------------------------------------
+  - name: "Gold: Chart Currency usage per Currency KZ"
+    target_table: "gold.chart_ptw_currency_usage_kz"
+    select_query: |
+      WITH initialcalculation AS (
+         SELECT acm_payments.vc_type,
+            sum(acm_payments.sumn) AS val_sum,
+            count(acm_payments.sumn) AS val_count
+           FROM silver.acm_payments
+          WHERE acm_payments.cashcode::text ~~ '28%'::text
+          GROUP BY acm_payments.vc_type
+        )
+      SELECT vc_type AS curr_type,
+        val_sum AS sum_by_curr_type,
+        val_count AS qty_by_curr_type,
+        sum(val_sum) OVER () AS total_in_kzt,
+        sum(val_count) OVER () AS total_qty,
+        round((val_sum::double precision / sum(val_sum) OVER ()::double precision * 100::double precision)::numeric, 2) AS share_sum_by_curr_type,
+        round((val_count::double precision / sum(val_count) OVER ()::double precision * 100::double precision)::numeric, 2) AS share_usage_by_curr_type
+      FROM initialcalculation
+
+  # ----- Chart - Currency dynamic per month RU ----------------------------------------------------------------------
+  - name: "Gold: Chart Currency dynamic per month RU"
+    target_table: "gold.chart_ptw_currency_month_dynamic_ru"
+    select_query: |
+      WITH initialcalculation AS (
+         SELECT acm_payments.vc_type,
+            date_trunc('month'::text, acm_payments.tr_date::timestamp with time zone) AS date,
+            sum(acm_payments.sumn) AS val_sum,
+            count(acm_payments.sumn) AS val_count
+           FROM silver.acm_payments
+          WHERE acm_payments.cashcode::text !~~ '28%'::text
+          GROUP BY acm_payments.vc_type, (date_trunc('month'::text, acm_payments.tr_date::timestamp with time zone))
+        )
+      SELECT date AS month,
+        vc_type AS currency,
+        val_sum AS sum_by_curr_type,
+        val_count AS qty_by_curr_type,
+        round((val_sum::double precision / sum(val_sum) OVER ()::double precision * 100::double precision)::numeric, 2) AS share_sum_by_curr_type,
+        round((val_count::double precision / sum(val_count) OVER ()::double precision * 100::double precision)::numeric, 2) AS share_usage_by_curr_type
+      FROM initialcalculation
+
+  # ----- Chart - Currency dynamic per month KZ ----------------------------------------------------------------------
+  - name: "Gold: Chart Currency dynamic per month KZ"
+    target_table: "gold.chart_ptw_currency_month_dynamic_kz"
+    select_query: |
+      WITH initialcalculation AS (
+         SELECT acm_payments.vc_type,
+            date_trunc('month'::text, acm_payments.tr_date::timestamp with time zone) AS date,
+            sum(acm_payments.sumn) AS val_sum,
+            count(acm_payments.sumn) AS val_count
+           FROM silver.acm_payments
+          WHERE acm_payments.cashcode::text ~~ '28%'::text
+          GROUP BY acm_payments.vc_type, (date_trunc('month'::text, acm_payments.tr_date::timestamp with time zone))
+        )
+      SELECT date AS month,
+        vc_type AS currency,
+        val_sum AS sum_by_curr_type,
+        val_count AS qty_by_curr_type,
+        round((val_sum::double precision / sum(val_sum) OVER ()::double precision * 100::double precision)::numeric, 2) AS share_sum_by_curr_type,
+        round((val_count::double precision / sum(val_count) OVER ()::double precision * 100::double precision)::numeric, 2) AS share_usage_by_curr_type
+      FROM initialcalculation
