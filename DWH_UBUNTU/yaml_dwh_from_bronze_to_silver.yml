@@ -1,1 +1,462 @@
+tables:
+  # ----- DOPDATA Tables -------------------------------------------------------------------
 
+  # ----- Avolta Club ----------------------------------------------------------------------
+  - name: "Silver: Dopdata - AvoltaClub"
+    target_table: "silver.acdopdata_avolta_club"
+    date_column: "tr_date"
+    select_query: |
+      SELECT
+        uniq,
+        tr_date::DATE,
+        checknum,
+        cashcode,
+        shift,
+        group_col,
+        dop_data,
+        dop_value,
+        CASE 
+          WHEN cashcode between 10000 and 19999 THEN 'DC1-SRV-KC02'
+          WHEN cashcode between 28000 and 28999 THEN 'DC1-SRV-KC03'
+          ELSE 'DC1-SRV-KC01'
+        END AS server
+      FROM bronze.acdopdata_avolta_club
+      WHERE tr_date >= '{date_from}' AND tr_date < '{date_to}'
+
+  # ----- Coupons ----------------------------------------------------------------------
+  - name: "Silver: Dopdata - Coupons"
+    target_table: "silver.acdopdata_coupons"
+    date_column: "tr_date"
+    select_query: |
+      SELECT
+        uniq,
+        tr_date::DATE,
+        checknum,
+        cashcode,
+        shift,
+        CASE
+          WHEN dop_value::text LIKE 'CN/%' THEN SUBSTRING(dop_value FROM '^CN/([^/]+)')
+          WHEN dop_value::text LIKE 'DC/%' THEN SUBSTRING(dop_value FROM '^DC/([^/]+)')
+          WHEN dop_value::text LIKE 'SB/%' THEN SUBSTRING(dop_value FROM '^SB/([^/]+)')
+          ELSE dop_value::text
+        END AS dop_value,
+        CASE
+          WHEN cashcode between 10000 and 19999 THEN 'DC1-SRV-KC02'
+          WHEN cashcode between 28000 and 28999 THEN 'DC1-SRV-KC03'
+          ELSE 'DC1-SRV-KC01'
+        END AS server
+      FROM bronze.acdopdata_coupons
+      WHERE tr_date >= '{date_from}' AND tr_date < '{date_to}'
+
+# ----- Credit Cards ----------------------------------------------------------------------
+  - name: "Silver: Dopdata - Credit Cards data"
+    target_table: "silver.acdopdata_credit_cards"
+    date_column: "tr_date"
+    select_query: |
+      SELECT
+        uniq,
+        tr_date::DATE,
+        checknum,
+        cashcode,
+        shift,
+        group_col,
+        dop_data,
+        dop_value,
+        CASE
+          WHEN cashcode between 10000 and 19999 THEN 'DC1-SRV-KC02'
+          WHEN cashcode between 28000 and 28999 THEN 'DC1-SRV-KC03'
+          ELSE 'DC1-SRV-KC01'
+        END AS server
+      FROM bronze.acdopdata_credit_cards
+      WHERE tr_date >= '{date_from}' AND tr_date < '{date_to}'
+
+# ----- KYFO ----------------------------------------------------------------------
+  - name: "Silver: Dopdata - KYFO"
+    target_table: "silver.acdopdata_kyfo"
+    date_column: "tr_date"
+    select_query: |
+      SELECT
+        uniq,
+        tr_date::DATE,
+        checknum,
+        cashcode,
+        shift,
+        kyfo_id,
+        kyfo_order,
+        CASE
+          WHEN cashcode between 10000 and 19999 THEN 'DC1-SRV-KC02'
+          WHEN cashcode between 28000 and 28999 THEN 'DC1-SRV-KC03'
+          ELSE 'DC1-SRV-KC01'
+        END AS server
+      FROM bronze.acdopdata_kyfo
+      WHERE tr_date >= '{date_from}' AND tr_date < '{date_to}'
+
+# ----- PAX ----------------------------------------------------------------------
+  - name: "Silver: Dopdata - PAX"
+    target_table: "silver.acdopdata_pax"
+    date_column: "tr_date"
+    select_query: |
+      SELECT
+        uniq,
+        tr_date::DATE,
+        checknum,
+        cashcode,
+        shift,
+        group_col,
+        dop_data,
+        dop_value,
+        CASE
+          WHEN cashcode between 10000 and 19999 THEN 'DC1-SRV-KC02'
+          WHEN cashcode between 28000 and 28999 THEN 'DC1-SRV-KC03'
+          ELSE 'DC1-SRV-KC01'
+        END AS server
+      FROM bronze.acdopdata_pax
+      WHERE tr_date >= '{date_from}' AND tr_date < '{date_to}'
+
+# ----- Promo Number ----------------------------------------------------------------------
+  - name: "Silver: Dopdata - Promo number"
+    target_table: "silver.acdopdata_promo_number"
+    date_column: "tr_date"
+    select_query: |
+      SELECT
+        uniq,
+        tr_date::DATE,
+        checknum,
+        cashcode,
+        shift,
+        position_tr,
+        dop_data,
+        split_part(dop_value, '/', 1) as dop_value,
+        CASE
+          WHEN cashcode between 10000 and 19999 THEN 'DC1-SRV-KC02'
+          WHEN cashcode between 28000 and 28999 THEN 'DC1-SRV-KC03'
+          ELSE 'DC1-SRV-KC01'
+        END AS server
+      FROM bronze.acdopdata_promo_number
+      WHERE tr_date >= '{date_from}' AND tr_date < '{date_to}'
+
+# ----- SIP ----------------------------------------------------------------------
+  - name: "Silver: Dopdata - SIP"
+    target_table: "silver.acdopdata_sip"
+    date_column: "tr_date"
+    select_query: |
+      SELECT
+        uniq,
+        tr_date::DATE,
+        checknum,
+        cashcode,
+        shift,
+        position_tr,
+        dop_data,
+        dop_value,
+        CASE
+          WHEN cashcode between 10000 and 19999 THEN 'DC1-SRV-KC02'
+          WHEN cashcode between 28000 and 28999 THEN 'DC1-SRV-KC03'
+          ELSE 'DC1-SRV-KC01'
+        END AS server
+      FROM bronze.acdopdata_sip
+      WHERE tr_date >= '{date_from}' AND tr_date < '{date_to}'
+
+# ----- UIN ----------------------------------------------------------------------
+  - name: "Silver: Dopdata - UIN"
+    target_table: "silver.acdopdata_uin"
+    date_column: "tr_date"
+    select_query: |
+      SELECT
+        uniq,
+        tr_date::DATE,
+        checknum,
+        cashcode,
+        shift,
+        position_tr,
+        dop_data,
+        dop_value,
+        CASE
+          WHEN cashcode between 10000 and 19999 THEN 'DC1-SRV-KC02'
+          WHEN cashcode between 28000 and 28999 THEN 'DC1-SRV-KC03'
+          ELSE 'DC1-SRV-KC01'
+        END AS server
+      FROM bronze.acdopdata_uin
+      WHERE tr_date >= '{date_from}' AND tr_date < '{date_to}'
+
+# ----- Yandex ----------------------------------------------------------------------
+  - name: "Silver: Dopdata - Yandex Pay"
+    target_table: "silver.acdopdata_yandex"
+    date_column: "tr_date"
+    select_query: |
+      SELECT
+        uniq,
+        tr_date::DATE,
+        checknum,
+        cashcode,
+        shift,
+        CASE
+          WHEN dop_value IN ('SBP', 'UNIQR_REUSABLE') THEN 'ЯНДЕКС СБП'
+          WHEN dop_value = 'SPLIT' THEN 'ЯНДЕКС СПЛИТ'
+          WHEN dop_value = 'CARD' THEN 'ЯНДЕКС CPQR'
+          ELSE 'н/а'
+        END AS dop_value,
+        CASE
+          WHEN cashcode between 10000 and 19999 THEN 'DC1-SRV-KC02'
+          WHEN cashcode between 28000 and 28999 THEN 'DC1-SRV-KC03'
+          ELSE 'DC1-SRV-KC01'
+        END AS server
+      FROM bronze.acdopdata_yandex
+      WHERE tr_date >= '{date_from}' AND tr_date < '{date_to}'
+
+# ----- MAIN Tables --------------------------------------------------------------------
+
+# ----- Fiscal Data ----------------------------------------------------------------------
+  - name: "Silver: ACA - Fiscal Data"
+    target_table: "silver.aca_fiscal_data"
+    date_column: "tr_date"
+    select_query: |
+      SELECT
+        uniq,
+        cashcode,
+        checknum,
+        tr_date::DATE,
+        tr_time::TIME,
+        fsum,
+        fsign,
+        fnfd,
+        fshift,
+        fnum,
+        fnserial,
+        CASE
+          WHEN cashcode between 10000 and 19999 THEN 'DC1-SRV-KC02'
+          WHEN cashcode between 28000 and 28999 THEN 'DC1-SRV-KC03'
+          ELSE 'DC1-SRV-KC01'
+        END AS server
+      FROM bronze.aca_fiscal_data
+      WHERE tr_date >= '{date_from}' AND tr_date < '{date_to}'
+
+# ----- Receipts ----------------------------------------------------------------------
+  - name: "Silver: ACC - Receipts"
+    target_table: "silver.acc_receipts"
+    date_column: "date_beg"
+    select_query: |
+      SELECT
+        uniq,
+        CASE
+          WHEN sumn > 0 THEN 'Продажа'
+          ELSE 'Возврат'
+        END,
+        checknum,
+        scode,
+        cashcode,
+        shift,
+        fshift,
+        fserial,
+        ectserial,
+        ectcheck,
+        date_beg::DATE,
+        time_beg::TIME,
+        date_end::DATE,
+        time_end::TIME,
+        vbrate,
+        verate,
+        disc_perc,
+        disc_abs,
+        sumb,
+        sumn,
+        sume, 
+        paytype,
+        CASE
+          WHEN cashcode between 10000 and 19999 THEN 'DC1-SRV-KC02'
+          WHEN cashcode between 28000 and 28999 THEN 'DC1-SRV-KC03'
+          ELSE 'DC1-SRV-KC01'
+        END AS server
+      FROM bronze.acc_receipts
+      WHERE date_beg >= '{date_from}' AND date_beg < '{date_to}'
+
+# ----- Logins ----------------------------------------------------------------------
+  - name: "Silver: ACL - Logins"
+    target_table: "silver.acl_logins"
+    date_column: "opdate"
+    select_query: |
+      SELECT
+        uniq,
+        cashcode,
+        shift,
+        scode,
+        TRIM(sname) AS sname,
+        opcode,
+        opdate::DATE,
+        CASE
+          WHEN cashcode between 10000 and 19999 THEN 'DC1-SRV-KC02'
+          WHEN cashcode between 28000 and 28999 THEN 'DC1-SRV-KC03'
+          ELSE 'DC1-SRV-KC01'
+        END AS server
+      FROM bronze.acl_logins
+      WHERE opdate >= '{date_from}' AND opdate < '{date_to}'
+
+# ----- Payments ----------------------------------------------------------------------
+  - name: "Silver: ACM - Payments"
+    target_table: "silver.acm_payments"
+    date_column: "tr_date"
+    select_query: |
+      SELECT
+        uniq,
+        checknum,
+        cashcode,
+        shift,
+        fshift,
+        fserial,
+        tr_date::DATE,
+        tr_time::TIME,
+        opcode,
+        CASE 
+          WHEN opcode = 70 THEN 'Принять деньги при продаже'
+          WHEN opcode = 72 THEN 'Выдать сдачу при продаже'
+          WHEN opcode = 74 THEN 'Выдать деньги при возврате'
+          WHEN opcode = 76 THEN 'Принять сдачу при возврате'
+          WHEN opcode = 80 THEN 'Внесение денег в кассу'
+          WHEN opcode = 82 THEN 'Выем денег'
+        END AS op_type,
+        valcode,
+        CASE 
+          WHEN valcode = 1 AND cashcode::text NOT LIKE '28%' THEN 'Российский рубль'
+          WHEN valcode = 1 AND cashcode::text LIKE '28%' THEN 'Тенге'
+          WHEN valcode = 2 THEN 'Доллар США'
+          WHEN valcode = 3 THEN 'Евро'
+          WHEN valcode = 4 THEN 'Китайский Юань'
+          WHEN valcode = 5 AND cashcode::text LIKE '28%' THEN 'Российский рубль'
+          WHEN valcode = 10 THEN 'БанкКарты (Online)'
+          WHEN valcode = 20 THEN 'БанкКарты (автономный)'
+          WHEN valcode = 21 THEN 'Безнал (автономный) евро'
+          WHEN valcode = 22 THEN 'Безнал (автономный) доллар США'
+          WHEN valcode = 30 THEN 'Система быстрых платежей QR'
+          WHEN valcode = 31 THEN 'СБП Оффлайн'
+          WHEN valcode = 32 THEN 'Яндекс Пэй'
+          WHEN valcode = 33 THEN 'Яндекс CPQR'
+          WHEN valcode = 34 THEN 'ГПБ Яндекс Пэй'
+          WHEN valcode = 35 THEN 'ГПБ Яндекс Сплит'
+          WHEN valcode = 40 THEN 'KYFO'
+        END AS vc_type,
+        valtype,
+        CASE 
+          WHEN valtype = 1 THEN 'Наличные'
+          WHEN valtype = 2 THEN 'Карты'
+          WHEN valtype = 3 THEN 'QR'
+        END AS vt_type,
+        nrate,
+        vsum,
+        sumb,
+        sumn,
+        sume,
+        TRIM(chr) AS chr,
+        tr_position,
+        TRIM(sname) AS sname,
+        CASE
+          WHEN cashcode between 10000 and 19999 THEN 'DC1-SRV-KC02'
+          WHEN cashcode between 28000 and 28999 THEN 'DC1-SRV-KC03'
+          ELSE 'DC1-SRV-KC01'
+        END AS server
+      FROM bronze.acm_payments
+      WHERE tr_date >= '{date_from}' AND tr_date < '{date_to}'
+
+# ----- Shifts ----------------------------------------------------------------------
+  - name: "Silver: ACS - Shifts"
+    target_table: "silver.acs_shifts"
+    date_column: "db"
+    select_query: |
+      SELECT
+        uniq,
+        cashcode,
+        storeid,
+        shift,
+        scode,
+        db,
+        tb,
+        dt_beg,
+        de,
+        te,
+        dt_end,
+        checknum1,
+        checknum2,
+        fshift,
+        fserial,
+        ectserial,
+        rssale,
+        rsback,
+        rsmin,
+        rsmout,
+        rcsale,
+        rcback,
+        rcmin,
+        rcmout,
+        fssale,
+        fsback,
+        fsmin,
+        fsmout,
+        fcsale,
+        fcback,
+        fcmin,
+        fcmout,
+        ftotal,
+        closeshift,
+        ccsale,
+        ctsale,
+        cmsale,
+        CASE
+          WHEN cashcode between 10000 and 19999 THEN 'DC1-SRV-KC02'
+          WHEN cashcode between 28000 and 28999 THEN 'DC1-SRV-KC03'
+          ELSE 'DC1-SRV-KC01'
+        END AS server
+      FROM bronze.acs_shifts
+      WHERE db >= '{date_from}' AND db < '{date_to}'
+
+# ----- Items ----------------------------------------------------------------------
+  - name: "Silver: ACT - Sold Items"
+    target_table: "silver.act_items"
+    date_column: "tr_date"
+    select_query: |
+      SELECT
+        uniq,
+        checknum,
+        scode,
+        TRIM(sname) AS sname,
+        cashcode,
+        shift,
+        fshift,
+        fserial,
+        tr_date::DATE,
+        tr_time::TIME,
+        opcode,
+        CASE 
+          WHEN opcode = 50 THEN 'Продажа'
+          WHEN opcode = 58 THEN 'Возврат'
+        END AS op_type,
+        pricetypename,
+        bcode,
+        name,
+        bquant,
+        code,
+        price,
+        disc_perc,
+        disc_abs,
+        sumi,
+        sumb,
+        sumn,
+        sume,
+        vatrate1,
+        vatsum1,
+        tr_position,
+        CASE
+          WHEN cashcode between 10000 and 19999 THEN 'DC1-SRV-KC02'
+          WHEN cashcode between 28000 and 28999 THEN 'DC1-SRV-KC03'
+          ELSE 'DC1-SRV-KC01'
+        END AS server
+      FROM bronze.act_items
+      WHERE tr_date >= '{date_from}' AND tr_date < '{date_to}'
+
+# ----- Reference table: Promo ID ----------------------------------------------------------------------
+  - name: "Silver: Ref - Promo ID"
+    target_table: "silver.reference_promo_id"
+    select_query: |
+      SELECT
+        promo_id,
+        description,
+        flag_shop
+      FROM bronze.reference_promo_id
